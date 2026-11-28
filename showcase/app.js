@@ -21,7 +21,7 @@
 
   /* ---------- state (localStorage with in-memory fallback) ---------- */
   const KEY = 'himstays.showcase.v1';
-  const defaults = () => ({ user: null, wishlist: [], bookings: [], reviews: {}, hosted: [], taxes: false });
+  const defaults = () => ({ user: null, wishlist: [], bookings: [], reviews: {}, hosted: [], taxes: false, feedback: [] });
   const load = () => {
     try { const raw = localStorage.getItem(KEY); const s = Object.assign(defaults(), raw ? JSON.parse(raw) : {}); return s; }
     catch { return defaults(); }
@@ -370,6 +370,23 @@
   }
 
   /* ---------- nav / auth ---------- */
+  function renderFooter() {
+    const hasVoice = !!getSR();
+    $('#footer').innerHTML = `<div class="wrap foot">
+      <div class="foot-brand">
+        <span class="logo small"><span class="logo-mark">⛰</span>HimStays</span>
+        <p>Handpicked mountain stays across Himachal Pradesh. Made with care in the hills.</p>
+        <nav class="foot-links" aria-label="Footer"><a href="#/">Explore</a><a href="#/planner">AI Trip Planner</a><a href="#/bookings">Bookings</a><a href="#/wishlist">Wishlist</a><a href="#/host">Host a stay</a></nav>
+      </div>
+      <form class="foot-form" data-form="feedback" novalidate>
+        <label class="foot-label" for="fb-text">What should we add next?</label>
+        <div class="inrow"><textarea id="fb-text" name="msg" class="in" rows="2" maxlength="300" placeholder="Type, or tap the mic and just say it…"></textarea>${micBtn('#fb-text', 'Dictate your feedback')}</div>
+        <div class="foot-act"><span class="small muted">${hasVoice ? 'Tap the mic to dictate. Chrome sends your speech to its speech service.' : 'Voice needs Chrome, Edge or Safari. Typing works everywhere.'}</span><button class="btn primary" type="submit">Send</button></div>
+      </form>
+    </div>
+    <div class="wrap foot-copy">Front-end demo: everything you do is saved only in this browser.</div>`;
+  }
+
   function renderNav() {
     const u = state.user;
     $('#nav-user').innerHTML = u
@@ -616,7 +633,7 @@
         <div class="voice-main">
           <h2 style="font-size:20px">Just tell me your plan</h2>
           <p class="muted small" style="margin-top:2px">Tap the mic and say where, how long, how many of you, your budget and what you enjoy. For example: <i>“Four days in Manali with my wife, budget thirty thousand, we love food and trekking.”</i></p>
-          <textarea id="v-text" class="in" rows="2" maxlength="400" placeholder="Your words appear here. You can also type or edit, then press “Understand &amp; plan”."></textarea>
+          <textarea id="v-text" class="in" rows="2" maxlength="400" placeholder="Your words appear here. You can also type or edit them."></textarea>
           <div class="voice-row"><button class="btn primary" type="button" data-action="analyze">✨ Understand &amp; plan</button><span class="small muted" id="v-status" aria-live="polite">${getSR() ? 'Tap the mic to start. Chrome sends your speech to its speech service to transcribe it.' : 'Voice needs Chrome, Edge or Safari. You can type your plan instead.'}</span></div>
           <div id="v-understood"></div>
         </div>
@@ -958,6 +975,14 @@
   };
 
   const forms = {
+    feedback(f) {
+      const text = f.elements.msg.value.trim();
+      if (text.length < 3) return toast('Tell us a little more first.', 'error');
+      state.feedback.push({ text, at: Date.now(), by: state.user ? state.user.name : null });
+      if (!save()) { state.feedback.pop(); return toast('Could not save in this browser.', 'error'); }
+      cancelVoice(); f.reset();
+      toast('Thank you! We\'ve noted your idea. 🙏');
+    },
     auth(f) {
       const name = f.elements.name.value.trim(), pw = f.elements.pw.value;
       const err = $('#auth-err');
@@ -1067,5 +1092,6 @@
   window.addEventListener('hashchange', route);
 
   renderNav();
+  renderFooter();
   route();
 })();
