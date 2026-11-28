@@ -14,9 +14,8 @@ This repo has two ways to run it:
 ### 1. Get the code
 
 ```bash
-git clone https://github.com/sharmagireesh/major-project.git
-cd major-project
-git checkout showcase-demo      # the branch that contains the showcase
+git clone <this-repo-url>
+cd <repo-folder>
 ```
 
 (Don't have git? Run `xcode-select --install`, or download the repo as a ZIP from GitHub and unzip it.)
