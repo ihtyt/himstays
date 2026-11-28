@@ -310,6 +310,16 @@
     return r;
   }
 
+  // "Hi, my name is akshay verma." -> "Akshay Verma"
+  function cleanName(s) {
+    let n = String(s).replace(/[.,!?]+/g, ' ').trim();
+    n = n.replace(/^(?:hello|hi|hey|namaste)\s+/i, '')
+      .replace(/^(?:my name is|my name's|my name|i am|i'm|im|this is|it is|it's|call me|name is)\s+/i, '')
+      .replace(/\s+(?:please|thanks|thank you)$/i, '')
+      .replace(/[^\p{L}\s'-]/gu, '').replace(/\s+/g, ' ').trim();
+    n = n.split(' ').slice(0, 3).map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+    return n.slice(0, 40);
+  }
   const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
   // Turn what we understood into the "system prompt" that drives plan generation.
   function buildSystemPrompt(say, f) {
@@ -378,8 +388,10 @@
     openModal(`<h2>Welcome to HimStays</h2>
       <p class="muted small">Demo mode: use any name and password. Nothing leaves your browser.</p>
       <form data-form="auth" style="margin-top:16px;display:grid;gap:12px" novalidate>
-        <label class="f">Your name<input name="name" autocomplete="name" placeholder="e.g. Akshay" maxlength="40" required></label>
-        <label class="f">Password<input name="pw" type="password" autocomplete="current-password" placeholder="At least 4 characters" required></label>
+        <div class="f"><label for="auth-name">Your name</label>
+          <div class="inrow"><input id="auth-name" name="name" autocomplete="name" placeholder="Type, or tap the mic and say it" maxlength="40" required>${micBtn('#auth-name', 'Say your name', 'name')}</div></div>
+        <label class="f">Password<input id="auth-pw" name="pw" type="password" autocomplete="current-password" placeholder="At least 4 characters" required></label>
+        <p class="small muted" style="margin-top:-4px">For your security, passwords are always typed, never spoken.</p>
         <div class="err" id="auth-err" role="alert"></div>
         <button class="btn primary block" type="submit">Continue</button>
         <button class="btn block" type="button" data-action="demo-guest">Continue as demo guest</button>
@@ -838,6 +850,19 @@
           },
         });
         if (status && voice) status.textContent = 'Listening…';
+        return;
+      }
+      if (kind === 'name') {
+        startVoice({
+          btn: t, silenceMs: 1800,
+          onText: txt => { target.value = txt; },
+          onEnd: (txt, err) => {
+            const name = cleanName(txt);
+            if (!name) { if (!err) toast("I didn't catch your name. Try again or type it.", 'error'); target.value = ''; return; }
+            target.value = name; toast(`Hi ${name.split(' ')[0]}! Now type a password.`);
+            const pw = $('#auth-pw'); if (pw) pw.focus();
+          },
+        });
         return;
       }
       const base = target.value.trim();                              // plain dictation: append what was said

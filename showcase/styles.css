@@ -171,6 +171,9 @@ select.in.sm { width: auto; margin: 0; padding: 8px 12px; }
 textarea.in { display: block; width: 100%; margin-top: 10px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; resize: vertical; }
 textarea.in:focus { outline: 2px solid var(--pine-l); border-color: var(--pine); }
 .voice-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 10px; }
+.inrow { display: flex; gap: 8px; align-items: flex-start; }
+.inrow input, .inrow textarea { flex: 1; min-width: 0; }
+.inrow .mic { margin-top: 6px; }
 .chiprow { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .tag.soft { background: #f0ece2; color: var(--muted); }
 .sysp { margin-top: 10px; font-size: 14px; }
