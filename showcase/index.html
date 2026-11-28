@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HimStays – Mountain stays in Himachal</title>
+  <meta name="description" content="Handpicked cabins, treehouses and heritage homes across Himachal Pradesh.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⛰️</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap bar">
+      <a class="logo" href="#/" aria-label="HimStays home"><span class="logo-mark">⛰</span>HimStays</a>
+      <button class="burger" data-action="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+      <nav class="nav" id="nav" aria-label="Main">
+        <a href="#/" data-nav="home">Explore</a>
+        <a href="#/planner" data-nav="planner">AI Trip Planner</a>
+        <a href="#/bookings" data-nav="bookings">Bookings</a>
+        <a href="#/wishlist" data-nav="wishlist">Wishlist <span class="count" id="wish-count" hidden></span></a>
+        <a href="#/host" data-nav="host">Host a stay</a>
+        <span id="nav-user"></span>
+      </nav>
+    </div>
+  </header>
+
+  <main id="app" tabindex="-1"></main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <span class="logo small"><span class="logo-mark">⛰</span>HimStays</span>
+      <p>Made with care in the hills. This is a front-end demo: everything you do is saved only in your browser.</p>
+    </div>
+  </footer>
+
+  <div id="modal-root"></div>
+  <div id="toasts" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
