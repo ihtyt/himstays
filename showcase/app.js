@@ -116,6 +116,7 @@
   function closeModal() {
     const root = $('#modal-root');
     if (!root.firstChild) return;
+    if (voice && voice.btn && root.contains(voice.btn)) cancelVoice();   // mic inside this dialog
     root.innerHTML = '';
     document.body.classList.remove('noscroll');
     const c = modalCleanup; modalCleanup = null;
@@ -136,6 +137,196 @@
     }
   }, true);
 
+  /* ---------- voice input (browser speech recognition) ---------- */
+  // Resolved lazily so support is checked at render time. Chrome/Edge send audio to their
+  // speech service for transcription; nothing is sent anywhere by this app itself.
+  const getSR = () => window.SpeechRecognition || window.webkitSpeechRecognition;
+  let voice = null;                                   // the one active recognition session
+
+  const micBtn = (target, label, kind = '', big = false) =>
+    `<button type="button" class="mic ${big ? 'big' : ''}" data-action="mic" data-target="${target}" data-kind="${kind}" aria-pressed="false" aria-label="${esc(label)}" title="${getSR() ? esc(label) : 'Voice input needs Chrome, Edge or Safari'}" ${getSR() ? '' : 'disabled'}>🎙</button>`;
+
+  function resetMic(v) { if (v.btn) { v.btn.classList.remove('live'); v.btn.setAttribute('aria-pressed', 'false'); } clearTimeout(v.timer); }
+  function finishVoice() { if (voice) { try { voice.rec.stop(); } catch { /* already stopped */ } } }   // lets onEnd run
+  function cancelVoice() {                                                                          // silent abort
+    if (!voice) return;
+    const v = voice; voice = null; v.cancelled = true; resetMic(v);
+    try { v.rec.abort(); } catch { /* ignore */ }
+  }
+  const VOICE_ERR = {
+    'not-allowed': 'Microphone is blocked. Click the lock icon in the address bar, allow the microphone, then try again.',
+    'service-not-allowed': 'Voice input is blocked in this browser.',
+    'audio-capture': 'No microphone was found.',
+    'network': 'Speech recognition needs an internet connection.',
+    'no-speech': "I didn't hear anything. Tap the mic and try again.",
+  };
+  function startVoice({ btn, continuous = false, silenceMs = 2500, onText, onEnd }) {
+    cancelVoice();
+    const SR = getSR();
+    if (!SR) { toast('Voice input needs Chrome, Edge or Safari. You can still type.', 'error'); return; }
+    const rec = new SR();
+    rec.lang = 'en-IN'; rec.interimResults = true; rec.continuous = continuous; rec.maxAlternatives = 1;
+    const v = { rec, btn, final: '', err: null, ended: false, cancelled: false, timer: null };
+    const arm = ms => { clearTimeout(v.timer); v.timer = setTimeout(() => { try { rec.stop(); } catch { /* ignore */ } }, ms); };
+    voice = v;
+    if (btn) { btn.classList.add('live'); btn.setAttribute('aria-pressed', 'true'); }
+    arm(silenceMs + 5000);                                         // give the user time to start talking
+    rec.onresult = e => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) v.final += r[0].transcript + ' '; else interim += r[0].transcript;
+      }
+      arm(silenceMs);                                              // auto-stop after a pause
+      onText((v.final + interim).trim());
+    };
+    rec.onerror = e => {
+      v.err = e.error;
+      if (e.error === 'aborted') return;
+      toast(VOICE_ERR[e.error] || `Voice input failed (${e.error}).`, 'error');
+    };
+    rec.onend = () => {
+      if (v.ended) return; v.ended = true;
+      if (v.cancelled) return;
+      if (voice === v) voice = null;
+      resetMic(v);
+      onEnd(v.final.trim(), v.err);
+    };
+    try { rec.start(); } catch { voice = null; resetMic(v); toast('Could not start the microphone.', 'error'); }
+  }
+
+  /* ---------- turning speech into a trip request (runs locally, no AI service) ---------- */
+  const NUMW = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+  const MULT = { hundred: 100, thousand: 1000, lakh: 100000, lakhs: 100000, lac: 100000, lacs: 100000 };
+  const isNumTok = t => t in NUMW || t in MULT;
+  // "thirty five thousand" -> "35000", "two lakh fifty thousand" -> "250000"
+  function wordsToDigits(s) {
+    const toks = s.split(/\s+/), out = [];
+    for (let i = 0; i < toks.length; i++) {
+      const clean = toks[i].replace(/[.,!?;:]+$/, '');
+      if (!isNumTok(clean)) { out.push(toks[i]); continue; }
+      if (clean in MULT && /^\d+(\.\d+)?$/.test(out[out.length - 1] || '')) { out.push(toks[i]); continue; }   // "1.5 lakh": keep the unit word
+      let total = 0, cur = 0, j = i;
+      for (; j < toks.length; j++) {
+        const t = toks[j].replace(/[.,!?;:]+$/, '');
+        if (t === 'and' && j + 1 < toks.length && isNumTok(toks[j + 1].replace(/[.,!?;:]+$/, ''))) continue;
+        if (!isNumTok(t)) break;
+        if (t in NUMW) cur += NUMW[t];
+        else if (t === 'hundred') cur = (cur || 1) * 100;
+        else if (t === 'thousand') { total += (cur || 1) * 1000; cur = 0; }
+        else { total += (cur || 1) * 100000; cur = 0; }
+      }
+      out.push(String(total + cur)); i = j - 1;
+    }
+    return out.join(' ');
+  }
+  const normalize = s => wordsToDigits(String(s).toLowerCase().replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/\s+/g, ' ').trim());
+
+  const DEST_ALIAS = {
+    'Manali': ['manali', 'solang', 'rohtang', 'naggar', 'atal tunnel'],
+    'Shimla': ['shimla', 'simla', 'kufri', 'narkanda', 'mashobra', 'kotgarh', 'chail'],
+    'Dharamshala': ['dharamshala', 'dharamsala', 'mcleod', 'mcleodganj', 'triund', 'palampur'],
+    'Kasol': ['kasol', 'parvati', 'kheerganga', 'tosh', 'manikaran', 'malana'],
+    'Kinnaur': ['kinnaur', 'kalpa', 'sangla', 'chitkul'],
+    'Jibhi & Tirthan': ['jibhi', 'tirthan', 'jalori', 'shoja', 'gushaini', 'prashar'],
+    'Bir': ['bir', 'billing'],
+  };
+  const INT_KEYS = {
+    Adventure: /trek|hik(e|ing)|paraglid|raft|advent|thrill|camp|skiing|biking|zip/,
+    Nature: /nature|waterfall|forest|scenic|scenery|views?\b|lake|river|valley|snow|stargaz/,
+    Culture: /temple|monaster|cultur|heritage|histor|village|museum|spiritual|gurdwara/,
+    Food: /\bfood|\beat|caf[eé]|momo|cuisine|restaurant|dham\b|dhaam|trout|foodie/,
+    Relaxation: /relax|chill|peace|calm|quiet|\bspa\b|yoga|unwind|slow|meditat|detox/,
+  };
+
+  function findBudget(t) {
+    const num = '(\\d+(?:\\.\\d+)?)', cur = '(?:₹|rs\\.?|rupees?|inr)', un = '(k|thousand|lakhs?|lacs?)';
+    const mult = u => !u ? 1 : /^(k|thousand)$/.test(u) ? 1000 : 100000;
+    const STRONG = /^(budget|spend|spending|afford|total|maximum|max|limit)/;
+    const pats = [
+      new RegExp(`(budget|spend|spending|afford|under|within|upto|up to|around|about|total|maximum|max|limit)\\D{0,25}?${cur}?\\s*${num}\\s*${un}?`, 'g'),
+      new RegExp(`${cur}\\s*${num}\\s*${un}?`, 'g'),
+      new RegExp(`${num}\\s*${un}\\b`, 'g'),
+      new RegExp(`${num}\\s*${cur}`, 'g'),
+      new RegExp(`${num}\\s*${un}?\\s*(?:${cur}\\s*)?(?:budget|in total|total|max)\\b`, 'g'),   // "30000 budget"
+      new RegExp(`\\b(\\d{4,})\\b(?!\\s*(?:days?|nights?|people|persons?|m\\b|metres?|meters?|feet|ft))`, 'g'),
+    ];
+    pats.forEach((p, pi) => { p.pi = pi; });
+    for (const p of pats) {
+      for (const m of t.matchAll(p)) {
+        const hasUnit = p.pi === 0 ? !!m[3] : p.pi === 5 ? false : !!m[2];
+        const amount = p.pi === 0 ? m[2] : m[1];
+        const v = parseFloat(amount) * mult(p.pi === 0 ? m[3] : p.pi === 5 ? '' : m[2]);
+        const explicit = hasUnit || /₹|rs|rupee|inr/.test(m[0]);
+        const strong = p.pi === 0 && STRONG.test(m[1]);
+        if (!explicit && !strong && v < 1000) continue;     // "around 4 days" is not a budget
+        if (p.pi === 5 && v < 2000) continue;               // a lone number must look like money
+        if (v >= 500) {
+          const after = t.slice(m.index + m[0].length, m.index + m[0].length + 20);
+          return { v: Math.round(v), perDay: /^\s*(?:rupees?\s*)?(?:per|a|each)\s*day|^\s*(?:rupees?\s*)?daily/.test(after) };
+        }
+      }
+    }
+    return null;
+  }
+
+  function parseTripRequest(raw) {
+    const t = normalize(raw);
+    const r = { dest: null, days: null, people: null, budget: null, interests: [], notes: [] };
+
+    let best = Infinity;                                   // destination: earliest mention wins
+    for (const [d, words] of Object.entries(DEST_ALIAS)) for (const w of words) {
+      const m = new RegExp(`\\b${w}\\b`).exec(t);
+      if (m && m.index < best) { best = m.index; r.dest = d; }
+    }
+
+    let m;
+    if ((m = t.match(/(\d+)[\s-]*(?:days?|din)\b/)) && !/per\s*$/.test(t.slice(0, m.index))) r.days = +m[1];
+    else if ((m = t.match(/(\d+)[\s-]*nights?\b/))) r.days = +m[1] + 1;
+    else if ((m = t.match(/(\d+)\s*weeks?\b/))) r.days = +m[1] * 7;
+    else if (/long weekend/.test(t)) r.days = 3;
+    else if (/weekend/.test(t)) r.days = 2;
+    else if (/\b(a|1)\s*week\b|\bweek long\b|\bweeklong\b/.test(t)) r.days = 7;
+    else if (/\bcouple of days\b/.test(t)) r.days = 2;
+
+    if ((m = t.match(/with\s+(\d+)\s+(?:friends?|buddies|colleagues|cousins)/))) r.people = 1 + +m[1];
+    else if ((m = t.match(/(?:family|group|party|team)\s+of\s+(\d+)/))) r.people = +m[1];
+    else if ((m = t.match(/(\d+)\s*(?:people|persons?|travell?ers|adults|pax|guests|members|of us)\b/))) r.people = +m[1];
+    else if ((m = t.match(/\b(?:we are|we're|there are)\s+(\d+)\b/))) r.people = +m[1];
+    else if (/\b(solo|alone|myself|by myself|just me)\b/.test(t)) r.people = 1;
+    else {
+      const partner = /\b(wife|husband|partner|spouse|girlfriend|boyfriend|fianc[eé]e?|honeymoon|anniversary)\b/.test(t)
+        || /\bcouple\b(?!\s+of\s+(?:days|nights))/.test(t) || /\b(?:me and my|with my) (?:friend|brother|sister|colleague|cousin)\b/.test(t);
+      const kids = t.match(/(\d+)\s*(?:kids?|children|child|toddlers?)/);
+      if (partner || kids) r.people = 1 + (partner ? 1 : 0) + (kids ? +kids[1] : 0);
+    }
+
+    const b = findBudget(t);
+    if (b) {
+      r.budget = b.v;
+      if (b.perDay && r.days) { r.budget = b.v * r.days; r.notes.push(`Treated ${inr(b.v)} as a per-day budget (${inr(r.budget)} in total).`); }
+    }
+    r.interests = INTERESTS.filter(i => INT_KEYS[i].test(t));
+    return r;
+  }
+
+  const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
+  // Turn what we understood into the "system prompt" that drives plan generation.
+  function buildSystemPrompt(say, f) {
+    return [
+      'You are the HimStays trip planner for Himachal Pradesh.',
+      `Traveller request (verbatim): "${say}"`,
+      'Constraints extracted from the request:',
+      `- Destination: ${f.dest}`,
+      `- Duration: ${f.days} day${f.days > 1 ? 's' : ''}${f.days > 1 ? ` (${f.days - 1} night${f.days > 2 ? 's' : ''})` : ''}`,
+      `- Travellers: ${f.people}`,
+      `- Total budget: ${inr(f.budget)}`,
+      `- Interests: ${f.interests.join(', ')}`,
+      'Rules: keep the total within budget; recommend one HimStays listing in the region that sleeps everyone;',
+      'plan morning, afternoon and evening for each day; prefer the stated interests; never repeat an activity.',
+    ].join('\n');
+  }
+
   /* ---------- router ---------- */
   const app = $('#app');
   function parseHash() {
@@ -149,6 +340,7 @@
   let planRun = 0;
   function route() {
     closeModal();
+    cancelVoice();                               // never keep listening after navigating
     planRun++;                                   // cancels any in-flight planner animation
     $('#nav').classList.remove('open');
     $('.burger').setAttribute('aria-expanded', 'false');
@@ -407,6 +599,16 @@
   function viewPlanner(p) {
     const dest = REGIONS.includes(p.get('dest')) ? p.get('dest') : 'Manali';
     app.innerHTML = `<div class="wrap page"><h1 class="page-title">AI Trip Planner</h1><p class="muted">Tell us the basics and get a day-by-day plan with a stay that fits your budget.</p>
+      <div class="panel voice" style="margin-top:22px">
+        ${micBtn('#v-text', 'Start or stop voice planning', 'plan', true)}
+        <div class="voice-main">
+          <h2 style="font-size:20px">Just tell me your plan</h2>
+          <p class="muted small" style="margin-top:2px">Tap the mic and say where, how long, how many of you, your budget and what you enjoy. For example: <i>“Four days in Manali with my wife, budget thirty thousand, we love food and trekking.”</i></p>
+          <textarea id="v-text" class="in" rows="2" maxlength="400" placeholder="Your words appear here. You can also type or edit, then press “Understand &amp; plan”."></textarea>
+          <div class="voice-row"><button class="btn primary" type="button" data-action="analyze">✨ Understand &amp; plan</button><span class="small muted" id="v-status" aria-live="polite">${getSR() ? 'Tap the mic to start. Chrome sends your speech to its speech service to transcribe it.' : 'Voice needs Chrome, Edge or Safari. You can type your plan instead.'}</span></div>
+          <div id="v-understood"></div>
+        </div>
+      </div>
       <div class="plan-layout">
         <form class="panel" data-form="plan" style="display:grid;gap:14px" novalidate>
           <label class="f">Destination<select name="dest">${REGIONS.map(r => `<option ${r === dest ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></label>
@@ -476,12 +678,56 @@
         <p class="muted">For ${f.people} traveller${f.people > 1 ? 's' : ''} · focused on ${esc(f.interests.join(', ').toLowerCase())}</p>
         ${stay.l ? `<div class="stay-card"><div class="th">${imgTag(stay.l)}</div><div><span class="tag">Suggested stay</span><h3 style="font-size:18px;margin:4px 0 2px"><a href="#/listing/${stay.l.id}">${esc(stay.l.title)}</a></h3><p class="muted">${esc(stay.l.place)} · ${inr(stay.l.price)} / night</p></div></div>` : ''}
         ${stay.note ? `<p class="small muted">${esc(stay.note)}</p>` : ''}
+        ${f.say ? `<p class="small" style="margin-top:10px"><b>Your request:</b> <span class="muted">“${esc(f.say)}”</span></p>
+          <details class="sysp"><summary>See the prompt I built from your words</summary><pre>${esc(f.sys)}</pre><p class="small muted">Built and used right here in your browser. No external AI service is involved.</p></details>` : ''}
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px"><button class="btn" data-action="regen">🔄 Regenerate</button><button class="btn" data-action="copy-plan">📋 Copy plan</button></div></div>
       ${pl.days.map(d => `<div class="day"><h3>Day ${d.n}</h3>${d.items.map(i => `<div class="slot"><span class="when">${SLOT[i.slot]}</span><span>${esc(i.t)}</span><span class="tag">${esc(i.tag)}</span></div>`).join('')}</div>`).join('')}
       <div class="panel"><h3 style="font-size:18px">Estimated cost</h3><table class="cost">
         ${stay.l ? `<tr><td>Stay (${pl.nights} night${pl.nights > 1 ? 's' : ''}, incl. GST)</td><td>${inr(cost.stayCost)}</td></tr>` : ''}
         <tr><td>Food</td><td>${inr(cost.food)}</td></tr><tr><td>Activities</td><td>${inr(cost.acti)}</td></tr><tr><td>Local transport</td><td>${inr(cost.transport)}</td></tr>
         <tr class="t"><td>Total</td><td>${inr(cost.total)}</td></tr></table>${verdict}</div></div>`;
+  }
+  let voiceCtx = null;
+  function executeVoicePlan(c) {
+    const f = { dest: c.dest, days: c.days, people: c.people, budget: c.budget, interests: c.interests, say: c.text };
+    f.sys = buildSystemPrompt(c.text, f);
+    runPlan(f);
+    const out = $('#plan-out'); if (out) out.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function analyzeVoice(text) {
+    const f = $('[data-form=plan]'), box = $('#v-understood'); if (!f || !box) return;
+    text = String(text).trim();
+    if (text.length < 3) { toast('Say or type your plan first.', 'error'); return; }
+    const p = parseTripRequest(text), notes = [...p.notes];
+    let days = p.days ?? (parseInt(f.elements.days.value, 10) || 3);
+    if (days > 10) { notes.push(`I can plan up to 10 days, so I used 10 instead of ${days}.`); days = 10; }
+    days = clamp(days, 1, 10);
+    let people = p.people ?? (parseInt(f.elements.people.value, 10) || 2);
+    if (people > 8) { notes.push(`I can plan for up to 8 travellers, so I used 8 instead of ${people}.`); people = 8; }
+    people = clamp(people, 1, 8);
+    let budget = p.budget ?? (parseInt(f.elements.budget.value, 10) || 25000);
+    if (budget < 3000) { notes.push('That budget is very low, so I used ₹3,000 as the minimum.'); budget = 3000; }
+    let interests = p.interests.length ? p.interests : $$('input[name=int]:checked', f).map(x => x.value);
+    if (!interests.length) interests = ['Nature'];
+
+    if (p.dest) f.elements.dest.value = p.dest;                    // mirror the understanding into the form
+    f.elements.days.value = days; f.elements.people.value = people; f.elements.budget.value = budget;
+    $$('input[name=int]', f).forEach(i => { i.checked = interests.includes(i.value); });
+
+    const chip = (heard, txt) => `<span class="tag ${heard ? '' : 'soft'}" title="${heard ? 'Heard in your request' : 'Not mentioned, so I kept the form value'}">${esc(txt)}${heard ? '' : ' (default)'}</span>`;
+    const chips = `<div class="chiprow">${chip(!!p.dest, '📍 ' + (p.dest || 'No destination'))}${chip(p.days != null, `🗓 ${days} day${days > 1 ? 's' : ''}`)}${chip(p.people != null, `👥 ${people} traveller${people > 1 ? 's' : ''}`)}${chip(p.budget != null, '💰 ' + inr(budget))}${chip(p.interests.length > 0, '❤ ' + interests.join(', '))}</div>`;
+    const noteHtml = notes.map(n => `<p class="small muted">${esc(n)}</p>`).join('');
+    voiceCtx = { text, dest: p.dest, days, people, budget, interests };
+    const status = $('#v-status'); if (status) status.textContent = '';
+
+    if (!p.dest) {
+      box.innerHTML = `<p style="margin-top:12px"><b>Here's what I understood</b></p>${chips}${noteHtml}
+        <p style="margin-top:10px">I couldn't tell where you want to go. Pick a destination:</p>
+        <div class="chiprow">${REGIONS.map(r => `<button class="chip" type="button" data-action="pick-dest" data-v="${esc(r)}">${esc(r)}</button>`).join('')}</div>`;
+      return;
+    }
+    box.innerHTML = `<p style="margin-top:12px"><b>Here's what I understood</b></p>${chips}${noteHtml}`;
+    executeVoicePlan(voiceCtx);
   }
   function runPlan(f) {
     const out = $('#plan-out'), btn = $('#plan-btn'); if (!out) return;
@@ -578,6 +824,35 @@
     login() { openAuth(); },
     logout() { state.user = null; save(); renderNav(); toast('Logged out'); const a = parseHash().parts[0]; if (a === 'bookings' || a === 'host' || !a) route(); },
     close() { closeModal(); },
+    mic(t) {
+      const target = $(t.dataset.target); if (!target) return;
+      if (voice && voice.btn === t) return finishVoice();            // second tap = stop
+      const kind = t.dataset.kind, status = $('#v-status');
+      if (kind === 'plan') {
+        startVoice({
+          btn: t, continuous: true, silenceMs: 3000,
+          onText: txt => { target.value = txt; if (status) status.textContent = 'Listening… tap the mic when you\'re done.'; },
+          onEnd: (txt, err) => {
+            if (!txt) { if (status) status.textContent = err ? '' : "I didn't catch that."; if (!err) toast("I didn't catch that. Try again or type your plan.", 'error'); return; }
+            target.value = txt; analyzeVoice(txt);
+          },
+        });
+        if (status && voice) status.textContent = 'Listening…';
+        return;
+      }
+      const base = target.value.trim();                              // plain dictation: append what was said
+      startVoice({
+        btn: t, onText: txt => { target.value = (base ? base + ' ' : '') + txt; },
+        onEnd: (txt, err) => { if (!txt && !err) toast("I didn't catch that. Try again.", 'error'); },
+      });
+    },
+    analyze() { analyzeVoice(($('#v-text') || {}).value || ''); },
+    'pick-dest'(t) {
+      if (!voiceCtx) return;
+      voiceCtx.dest = t.dataset.v;
+      const f = $('[data-form=plan]'); if (f) f.elements.dest.value = voiceCtx.dest;
+      executeVoicePlan(voiceCtx);
+    },
     overlay(t, e) { if (e.target === t) closeModal(); },
     'demo-guest'() { signIn('Guest'); },
     tax(t) { state.taxes = t.checked; save(); route(); },
